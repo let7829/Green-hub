@@ -1,3 +1,4 @@
+local ok, err = pcall(function()
 local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
 
 local Players = game:GetService("Players")
@@ -2474,3 +2475,8 @@ end)
 
 Window:SelectTab(1)
 notify("Green Hub", "Loaded!", 4)
+end)
+if not ok then
+    print("ERROR: " .. tostring(err))
+    warn("[GreenHub] " .. tostring(err))
+end
