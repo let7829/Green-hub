@@ -78,6 +78,7 @@ local Tabs = {
     Slots = Window:AddTab({Title = "Slots", Icon = "save"}),
     Misc = Window:AddTab({Title = "Misc", Icon = "wrench"}),
     Dupe = Window:AddTab({Title = "Dupe", Icon = "copy"}),
+    Credits = Window:AddTab({Title = "Credits", Icon = "info"}),
     Settings = Window:AddTab({Title = "Settings", Icon = "settings"}),
 }
 
@@ -403,35 +404,76 @@ local function bringAllLoose()
     notify("Wood", "Brought " .. n .. " logs")
 end
 
-local SELL_CF = CFrame.new(Vector3.new(315, -0.296, 85.791)) * CFrame.Angles(math.rad(90), 0, 0)
+local ClientRequestOwnership = ReplicatedStorage.Interaction:FindFirstChild("ClientRequestOwnership")
+local SELL_POS = Vector3.new(314.54, -0.5, 86.823)
 
 local function sellEverything(silent)
-    local count = 0
-    for _, log in pairs(workspace.LogModels:GetChildren()) do
-        if log.Name:sub(1, 6) == "Loose_" and log:FindFirstChild("Owner") then
-            if log.Owner.Value == LocalPlayer then
-                count += 1
-                for _, v in pairs(log:GetChildren()) do
-                    if v.Name == "WoodSection" then
-                        task.spawn(function()
-                            for _ = 1, 10 do
-                                task.wait()
-                                if v.Parent then v.CFrame = SELL_CF end
-                            end
-                        end)
-                    end
+    local totalCount = 0
+    local emptyAttempts = 0
+    local totalAttempts = 0
+    local hrp0 = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    local oldCF = hrp0 and hrp0.CFrame
+
+    while emptyAttempts < 3 and totalAttempts < 30 and _G.MasterActive do
+        totalAttempts += 1
+        local targets = {}
+        for _, m in ipairs(workspace.LogModels:GetChildren()) do
+            if m:IsA("Model") and m.Name:sub(1, 6) == "Loose_" then
+                local o = m:FindFirstChild("Owner")
+                if o and o.Value == LocalPlayer then
+                    targets[#targets + 1] = m
                 end
-                task.spawn(function()
-                    for _ = 1, 20 do
-                        task.wait()
-                        if log.Parent then ReplicatedStorage.Interaction.ClientIsDragging:FireServer(log) end
-                    end
-                end)
             end
         end
+
+        if #targets == 0 then
+            emptyAttempts += 1
+            task.wait(1)
+        else
+            emptyAttempts = 0
+            for _, model in ipairs(targets) do
+                totalCount += 1
+                local sections = {}
+                for _, p in ipairs(model:GetDescendants()) do
+                    if p:IsA("BasePart") and p.Name == "WoodSection" then
+                        sections[#sections + 1] = p
+                    end
+                end
+                for _, section in ipairs(sections) do
+                    if not section.Parent then continue end
+                    local r = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                    if r and (r.Position - section.Position).Magnitude > 10 then
+                        r.CFrame = CFrame.new(section.Position + Vector3.new(0, 3, 0))
+                        task.wait(0.05)
+                    end
+                    for _, desc in ipairs(model:GetDescendants()) do
+                        if desc:IsA("Weld") or desc:IsA("WeldConstraint") or desc:IsA("ManualWeld") then
+                            if desc.Part0 == section or desc.Part1 == section then
+                                pcall(function() desc:Destroy() end)
+                            end
+                        end
+                    end
+                    for _ = 1, 3 do
+                        if ClientRequestOwnership then
+                            pcall(function() ClientRequestOwnership:FireServer(section) end)
+                        end
+                        pcall(function() ReplicatedStorage.Interaction.ClientIsDragging:FireServer(model) end)
+                        task.wait(0.01)
+                    end
+                    local spin = CFrame.Angles(math.rad(math.random(0, 360)), math.rad(math.random(0, 360)), math.rad(math.random(0, 360)))
+                    section.CFrame = CFrame.new(SELL_POS) * spin
+                    section.Velocity = Vector3.zero
+                end
+            end
+            task.wait(0.5)
+        end
     end
-    if not silent then notify("Sell", "Selling " .. count .. " logs", 2) end
-    return count
+
+    if hrp0 and oldCF and hrp0.Parent then
+        hrp0.CFrame = oldCF
+    end
+    if not silent then notify("Sell", "Sold " .. totalCount .. " models", 2) end
+    return totalCount
 end
 
 local function getAxe()
@@ -1138,6 +1180,28 @@ local function findCounter(item)
     return best
 end
 
+local totalSpent = 0
+local spentPara
+
+local function priceAsNumber(name)
+    local p = getItemPrice(name)
+    if p == nil then return nil end
+    if type(p) == "number" then return p end
+    local s = tostring(p):gsub("[^%d%.]", "")
+    return tonumber(s)
+end
+
+local function addSpent(name)
+    local price = priceAsNumber(name)
+    if not price then
+        notify("Buy", "Bought " .. name .. " (price unknown)", 2)
+        return
+    end
+    totalSpent += price
+    if spentPara then spentPara:SetDesc("$" .. totalSpent) end
+    notify("Buy", string.format("Bought %s for $%s (total $%s)", name, tostring(price), tostring(totalSpent)), 2)
+end
+
 local function buyOne(name)
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return false end
@@ -1203,7 +1267,7 @@ local function buyOne(name)
             end
         end)
         task.wait(0.3)
-        notify("Buy", "Bought " .. name, 2)
+        addSpent(name)
     else
         notify("Buy", "Purchase did not go through", 3)
     end
@@ -1233,6 +1297,13 @@ local fullBuyRaw = joinLists(catTools, catWire, catOther, catVehicles, catOtherR
 local defaultBuyList = labelList(defaultBuyRaw)
 local fullBuyList = labelList(fullBuyRaw)
 local buildItemList = labelList(catStructures)
+
+spentPara = Tabs.Autobuy:AddParagraph({Title = "Total Spent", Content = "$0"})
+Tabs.Autobuy:AddButton({Title = "Reset Spent Counter", Callback = function()
+    totalSpent = 0
+    if spentPara then spentPara:SetDesc("$0") end
+    notify("Buy", "Spent counter reset", 2)
+end})
 
 local BuyDrop = Tabs.Autobuy:AddDropdown("BuyTarget", {
     Title = "Item", Multi = false, Default = 1, Values = defaultBuyList,
@@ -1744,6 +1815,79 @@ Tabs.Slots:AddButton({Title = "Load Selected Slot", Callback = function()
     notify("Slots", ok and ("Loaded slot " .. selectedSlot) or ("Load failed: " .. tostring(err)), 3)
 end})
 
+local PropertyPurchasing = ReplicatedStorage:FindFirstChild("PropertyPurchasing")
+local SetPropertyPurchasingValue = PropertyPurchasing and PropertyPurchasing:FindFirstChild("SetPropertyPurchasingValue")
+local ClientPurchasedProperty = PropertyPurchasing and PropertyPurchasing:FindFirstChild("ClientPurchasedProperty")
+local ClientExpandedProperty = PropertyPurchasing and PropertyPurchasing:FindFirstChild("ClientExpandedProperty")
+
+local function getPlayerProperty()
+    local props = workspace:FindFirstChild("Properties")
+    if not props then return end
+    for _, v in ipairs(props:GetChildren()) do
+        if v:FindFirstChild("Owner") and v.Owner.Value == LocalPlayer then
+            return v
+        end
+    end
+end
+
+local function freeLand()
+    if getPlayerProperty() then notify("Land", "Already own land", 3); return end
+    if not (SetPropertyPurchasingValue and ClientPurchasedProperty) then
+        notify("Land", "PropertyPurchasing remotes missing", 3); return
+    end
+    local props = workspace:FindFirstChild("Properties")
+    if not props then notify("Land", "Properties folder missing", 3); return end
+    local property
+    for _, v in ipairs(props:GetChildren()) do
+        if v:FindFirstChild("Owner") and v.Owner.Value == nil then
+            property = v; break
+        end
+    end
+    if not property then notify("Land", "No free land", 3); return end
+    local origin = property:FindFirstChild("OriginSquare")
+    if not origin then notify("Land", "OriginSquare missing", 3); return end
+    pcall(function() SetPropertyPurchasingValue:InvokeServer(true) end)
+    task.wait(0.1)
+    pcall(function() ClientPurchasedProperty:FireServer(property, origin.Position) end)
+    task.wait(0.1)
+    pcall(function() SetPropertyPurchasingValue:InvokeServer(false) end)
+    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if hrp then hrp.CFrame = origin.CFrame end
+    notify("Land", "Free land acquired", 3)
+end
+
+local function expandLand()
+    local property = getPlayerProperty()
+    if not property then notify("Land", "Need land first", 3); return end
+    local origin = property:FindFirstChild("OriginSquare")
+    if not origin or not ClientExpandedProperty then
+        notify("Land", "Missing origin or remote", 3); return
+    end
+    local spos = origin.Position
+    local offsets = {
+        {40,0},{-40,0},{0,40},{0,-40},
+        {40,40},{40,-40},{-40,40},{-40,-40},
+        {80,0},{-80,0},{0,80},{0,-80},
+        {80,80},{80,-80},{-80,80},{-80,-80},
+        {40,80},{-40,80},{80,40},{80,-40},
+        {-80,40},{-80,-40},{40,-80},{-40,-80},
+    }
+    for _, off in ipairs(offsets) do
+        if not _G.MasterActive then break end
+        local target = CFrame.new(spos.X + off[1], spos.Y, spos.Z + off[2])
+        pcall(function() ClientExpandedProperty:FireServer(property, target) end)
+        task.wait(0.05)
+    end
+    notify("Land", "Max land done", 3)
+end
+
+Tabs.Slots:AddButton({Title = "Free Land (Direct)", Callback = function()
+    task.spawn(freeLand)
+end})
+Tabs.Slots:AddButton({Title = "Expand Land (Max)", Callback = function()
+    task.spawn(expandLand)
+end})
+
 local LAND_CF = CFrame.new(293.064, 3.200, -99.010)
 Tabs.Slots:AddButton({Title = "Get Land (100$)", Callback = function()
     task.spawn(function()
@@ -1841,6 +1985,12 @@ Tabs.Misc:AddButton({Title = "Print Location", Callback = function()
 end})
 
 Tabs.Dupe:AddButton({Title = "PATCHED", Callback = function() notify("Dupe", "Axe dupe is patched", 3) end})
+
+Tabs.Credits:AddSection("Contributors")
+
+Tabs.Credits:AddParagraph({Title = "AikaraDev", Content = "Sell, land"})
+Tabs.Credits:AddParagraph({Title = "Aurora", Content = "Auto buy, vehicle, hard dragger, walk on water, remove water"})
+Tabs.Credits:AddParagraph({Title = "Kykyry3nik (GitHub)", Content = "Bring wood"})
 
 local function getHub()
     if Fluent.GUI and Fluent.GUI.Parent then return Fluent.GUI end
@@ -2269,4 +2419,58 @@ Tabs.Settings:AddButton({Title = "Load Selected Config", Callback = function()
     if data then
         applyConfig(data)
         notify("Config", "Loaded " .. name, 3)
-    else notify("Config", "Could not read " .. name, 3)
+    else notify("Config", "Could not read " .. name, 3) end
+end})
+Tabs.Settings:AddButton({Title = "Set Selected As Auto Load", Callback = function()
+    local name = selectedConfig()
+    if not name then return end
+    meta.autoload = name
+    writeJson(CFG_META, meta)
+    cfgStatus:SetDesc(name)
+    notify("Config", name .. " will auto load", 3)
+end})
+Tabs.Settings:AddButton({Title = "Clear Auto Load", Callback = function()
+    meta.autoload = ""
+    writeJson(CFG_META, meta)
+    cfgStatus:SetDesc("None")
+    notify("Config", "Auto load cleared", 2)
+end})
+Tabs.Settings:AddButton({Title = "Delete Selected Config", Callback = function()
+    local name = selectedConfig()
+    if not name then return end
+    pcall(function() delfile(CFG_SUB .. "/" .. name .. ".json") end)
+    if meta.autoload == name then
+        meta.autoload = ""
+        writeJson(CFG_META, meta)
+        cfgStatus:SetDesc("None")
+    end
+    refreshConfigs()
+    notify("Config", "Deleted " .. name, 3)
+end})
+Tabs.Settings:AddButton({Title = "Refresh Config List", Callback = refreshConfigs})
+Tabs.Settings:AddButton({Title = "Reset All Settings To Default", Callback = function()
+    notify("Config", "Rejoin to reset everything", 4)
+end})
+
+task.spawn(function()
+    while _G.MasterActive do
+        task.wait(3)
+        if meta.autosave and cfgReady and not loadingCfg and fsOk then
+            writeJson(CFG_AUTO, collectConfig())
+        end
+    end
+end)
+
+task.spawn(function()
+    task.wait(0.5)
+    local data
+    if meta.autoload ~= "" then
+        data = readJson(CFG_SUB .. "/" .. meta.autoload .. ".json")
+    end
+    if not data and meta.autosave then data = readJson(CFG_AUTO) end
+    if data then applyConfig(data) end
+    cfgReady = true
+end)
+
+Window:SelectTab(1)
+notify("Green Hub", "Loaded!", 4)
