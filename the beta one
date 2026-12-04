@@ -1,4 +1,3 @@
-local ok, err = pcall(function()
 local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
 
 local Players = game:GetService("Players")
@@ -79,7 +78,7 @@ local Tabs = {
     Slots = Window:AddTab({Title = "Slots", Icon = "save"}),
     Misc = Window:AddTab({Title = "Misc", Icon = "wrench"}),
     Dupe = Window:AddTab({Title = "Dupe", Icon = "copy"}),
-    Credits = Window:AddTab({Title = "Credits", Icon = "info"}),
+    Credits = Window:AddTab({Title = "Credits", Icon = "wrench"}),
     Settings = Window:AddTab({Title = "Settings", Icon = "settings"}),
 }
 
@@ -405,10 +404,11 @@ local function bringAllLoose()
     notify("Wood", "Brought " .. n .. " logs")
 end
 
-local ClientRequestOwnership = ReplicatedStorage.Interaction:FindFirstChild("ClientRequestOwnership")
 local SELL_POS = Vector3.new(314.54, -0.5, 86.823)
 
 local function sellEverything(silent)
+    local Interaction = ReplicatedStorage:FindFirstChild("Interaction")
+    local ClientRequestOwnership = Interaction and Interaction:FindFirstChild("ClientRequestOwnership")
     local totalCount = 0
     local emptyAttempts = 0
     local totalAttempts = 0
@@ -2475,8 +2475,3 @@ end)
 
 Window:SelectTab(1)
 notify("Green Hub", "Loaded!", 4)
-end)
-if not ok then
-    print("ERROR: " .. tostring(err))
-    warn("[GreenHub] " .. tostring(err))
-end
